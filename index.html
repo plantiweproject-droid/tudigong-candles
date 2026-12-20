@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>土地公陪你吹蠟燭</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@500;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="backdrop"></div>
+
+  <!-- 直式畫面（跟場景圖同比例），JS 等比縮放 -->
+  <div class="frame" id="frame">
+
+    <!-- 場景：平常 / 吹氣 兩張同構圖的圖，吹氣時交叉切換 -->
+    <img class="plate plate-normal" src="assets/scene-normal.jpg" alt="土地公坐在沙發上，面前茶几有一顆插著 18 根蠟燭的蛋糕">
+    <img class="plate plate-blow"   src="assets/scene-blow.jpg" alt="">
+
+    <!-- 火焰疊在圖片的燭芯上 -->
+    <div class="flames" id="flames"></div>
+
+    <!-- 分數 -->
+    <header class="hud">
+      <h1>陪土地公吹蠟燭</h1>
+      <div class="score"><span id="score">00</span><span class="total">/18</span></div>
+      <p class="score-label">已成功吹熄 <b id="scoreText">0</b> / 18 根・剩下 <b id="remain">18</b> 根</p>
+      <div class="bars">
+        <div class="bar-row"><span>力道</span><div class="meter"><div id="meterBar"></div></div></div>
+        <div class="bar-row"><span>時間</span><div class="meter"><div id="timerBar"></div></div></div>
+      </div>
+    </header>
+
+    <!-- 控制區 -->
+    <div class="controls">
+      <p id="hint" class="hint">按下開始，土地公陪你一起吹</p>
+      <button id="start" class="btn">START　開始</button>
+    </div>
+
+    <pre id="debug" class="debug" hidden></pre>
+
+    <!-- 燭芯標記工具：網址加 ?edit=1 才會出現 -->
+    <div id="editPanel" class="edit-panel" hidden>
+      <p>依序點每根蠟燭的<b>燭芯頂端</b>（先後排、再前排）　<span id="editCount"></span></p>
+      <textarea id="editOut" readonly></textarea>
+      <div class="edit-btns">
+        <button id="editUndo">上一步</button>
+        <button id="editReset">清除已存</button>
+        <button id="editApply">套用</button>
+      </div>
+    </div>
+
+    <!-- 結算 -->
+    <div class="result" id="result" hidden>
+      <div class="card">
+        <p class="card-kicker">BIRTHDAY WISH</p>
+        <h2>你成功吹熄了 <span id="finalScore">0</span> 根蠟燭！</h2>
+        <p id="blessing" class="blessing"></p>
+        <button id="replay" class="btn">再玩一次</button>
+      </div>
+    </div>
+
+    <div class="vignette"></div>
+  </div>
+
+  <canvas id="fx"></canvas>
+  <script src="script.js"></script>
+</body>
+</html>
