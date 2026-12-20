@@ -8,6 +8,14 @@
    ========================================================= */
 
 // ================== 可調整參數（測試時主要調這裡） ==================
+// 土地公吹氣影片（5 秒）的分段，單位：秒。換影片時依實際動作調整。
+const VIDEO = {
+  START_AT: 1.7,     // 玩家開始吹 → 從這裡播（跳過前面慢慢吸氣，反應比較快）：身體前傾、嘟嘴
+  LOOP_START: 2.3,   // 持續吹氣段落：玩家一直吹就在這兩個時間點之間重複
+  LOOP_END: 3.7,
+  RELEASE_AT: 3.9,   // 玩家停了 → 從這裡播到結尾：放鬆回到原本姿勢
+};
+
 const CONFIG = {
   TOTAL: 18,              // 蠟燭總數
   ROUND_SECONDS: 20,      // 每局秒數；0 = 不限時（但不限時就一定會吹滿 18 根）
@@ -72,13 +80,13 @@ let score = 0;
 // 換了場景圖就要重新標：網址加 ?edit=1，依序點 18 根燭芯，按「套用」即可
 const DEFAULT_WICKS = [
   // 後排 10 根（左→右）
-  [35.22, 76.91], [37.37, 76.32], [39.52, 75.74], [42.38, 75.29], [45.57, 75.04],
-  [49.02, 74.85], [52.54, 74.96], [55.66, 75.11], [58.59, 75.44], [61.07, 75.81],
+  [34.34, 76.19], [37.6, 75.33], [41.02, 74.91], [44.43, 74.63], [48.11, 74.41],
+  [51.86, 74.36], [55.73, 74.63], [59.31, 74.91], [62.76, 75.37], [65.92, 76.07],
   // 前排 8 根（左→右）
-  [36.91, 77.94], [39.52, 78.12], [43.29, 78.6], [47.2, 78.86],
-  [51.11, 79.04], [55.14, 78.68], [58.72, 78.05], [62.3, 77.5],
+  [35.74, 77.67], [39.71, 78.12], [43.62, 78.49], [47.59, 78.73],
+  [51.95, 78.82], [56.15, 78.58], [60.16, 78.16], [63.48, 77.67],
 ];
-const WICK_KEY = 'tudigong-wicks-v1';
+const WICK_KEY = 'tudigong-wicks-v2';   // 換場景圖就改版本號，舊的標記才不會套到新圖
 function loadWicks() {
   try {
     const saved = JSON.parse(localStorage.getItem(WICK_KEY));
@@ -290,7 +298,7 @@ function tick(now) {
 
   // 視覺回饋
   renderFlames(isBlowSound ? ratio : 0);
-  els.tdg.classList.toggle('blowing', state === 'blowing');
+  tdgAnim.update(state === 'blowing');
   els.meter.style.width = isBlowSound ? Math.min(100, ratio / CONFIG.LEVELS.very * 100) + '%' : '0%';
   const hint = state === 'blowing' ? '土地公陪你一起吹！' : '請對著麥克風吹氣！';
   if (els.hint.textContent !== hint) els.hint.textContent = hint;
@@ -324,7 +332,48 @@ function renderFlames(ratio) {
 }
 
 // ================== 遊戲流程 ==================
+// ================== 土地公吹氣影片 ==================
+// 影片頭尾都是平常姿勢，暫停在第 0 秒時跟靜態圖一模一樣。
+// 玩家開始吹 → 從頭播（吸氣→吹）；一直吹 → 在 LOOP 段落重複；停止 → 播完放鬆段後停回第 0 秒。
+const tdgAnim = (() => {
+  const v = $('tdgVideo');
+  let ready = false, wantBlow = false;
+  if (v) {
+    const markReady = () => { if (ready) return; ready = true; v.currentTime = 0; v.classList.add('ready'); };
+    v.addEventListener('loadeddata', markReady);
+    if (v.readyState >= 2) markReady();   // 影片可能在程式執行前就已載好
+    v.addEventListener('error', () => v.remove());
+    v.addEventListener('ended', () => { v.pause(); v.currentTime = 0; });
+    v.addEventListener('timeupdate', () => {
+      // 還在吹氣就留在吹氣段落
+      if (wantBlow && v.currentTime >= VIDEO.LOOP_END) v.currentTime = VIDEO.LOOP_START;
+    });
+  }
+  return {
+    // iOS 需要在使用者點擊時先播一次影片才允許之後自動播放
+    unlock() {
+      if (!v) return;
+      const p = v.play();
+      if (p) p.then(() => { v.pause(); v.currentTime = 0; }).catch(() => {});
+    },
+    update(blowing) {
+      if (!v || !ready) { els.tdg.classList.toggle('blowing', blowing); return; }
+      if (blowing && !wantBlow) {
+        wantBlow = true;
+        // 已經在放鬆段或停著 → 從吸氣開始；若還在吹氣段就接著吹
+        if (v.paused || v.currentTime < VIDEO.START_AT || v.currentTime > VIDEO.LOOP_END) v.currentTime = VIDEO.START_AT;
+        v.play().catch(() => {});
+      } else if (!blowing && wantBlow) {
+        wantBlow = false;
+        // 直接跳到放鬆段，播完會自動停回第 0 秒
+        if (v.currentTime < VIDEO.RELEASE_AT) v.currentTime = VIDEO.RELEASE_AT;
+      }
+    },
+  };
+})();
+
 async function startGame() {
+  tdgAnim.unlock();
   els.start.hidden = true;
   els.result.hidden = true;
   buildCandles();
@@ -363,7 +412,7 @@ function endGame() {
   if (!playing) return;
   playing = false;
   closeMic();                                 // 停止麥克風偵測
-  els.tdg.classList.remove('blowing');        // 土地公停止吹氣
+  tdgAnim.update(false);                      // 土地公停止吹氣（影片播完放鬆段回到原姿勢）
   renderFlames(0);
   els.meter.style.width = '0%';
 

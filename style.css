@@ -49,8 +49,17 @@ body {
   width: 100%; height: 100%;
   object-fit: fill;            /* 畫面比例跟圖片一致，燭芯座標才準 */
 }
-.plate-blow { opacity: 0; transition: opacity .12s; }
-.frame.blowing .plate-blow { opacity: 1; }
+.tdg-video {
+  /* 影片的取景比靜態圖略大，用這組數字對齊（由兩者比對算出） */
+  inset: auto;
+  left: 0.21%; top: -0.87%;
+  width: 102.43%; height: 102.82%;
+  opacity: 0;                 /* 影片載入完成才顯示；沒有影片時就只看到靜態圖 */
+  /* 只露出上半部（土地公），在蠟燭上方漸漸淡出，蛋糕區域維持靜態圖 */
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 66.5%, transparent 71%);
+          mask-image: linear-gradient(180deg, #000 0%, #000 66.5%, transparent 71%);
+}
+.tdg-video.ready { opacity: 1; }
 /* 上方壓暗讓分數好讀、下方壓暗讓按鈕好讀 */
 .frame::after {
   content: "";

@@ -15,9 +15,10 @@
   <!-- 直式畫面（跟場景圖同比例），JS 等比縮放 -->
   <div class="frame" id="frame">
 
-    <!-- 場景：平常 / 吹氣 兩張同構圖的圖，吹氣時交叉切換 -->
+    <!-- 場景靜態圖 -->
     <img class="plate plate-normal" src="assets/scene-normal.jpg" alt="土地公坐在沙發上，面前茶几有一顆插著 18 根蠟燭的蛋糕">
-    <img class="plate plate-blow"   src="assets/scene-blow.jpg" alt="">
+    <!-- 土地公吹氣影片：只顯示蛋糕上方的部分，蛋糕和蠟燭永遠用靜態圖，火焰才能對準燭芯 -->
+    <video class="plate tdg-video" id="tdgVideo" src="assets/tudigong-blow.mp4" muted playsinline preload="auto"></video>
 
     <!-- 火焰疊在圖片的燭芯上 -->
     <div class="flames" id="flames"></div>
