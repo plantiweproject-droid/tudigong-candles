@@ -372,7 +372,54 @@ const tdgAnim = (() => {
   };
 })();
 
+// ================== 開場待機動畫 ==================
+// 三支影片頭尾都等於場景靜態圖，所以能直接接著播、隨時淡回靜態圖
+const idleAnim = (() => {
+  const CLIPS = ['assets/idle-a.mp4', 'assets/idle-c.mp4', 'assets/idle-b.mp4'];
+  // idle-b 鏡頭會橫移：蛋糕往右移了多少（畫面寬度 %），每 0.25 秒一筆，讓火焰跟著走。換影片要重量
+  const PAN = [
+    ...Array(26).fill(0),
+    .56, 2.78, 7.5, 14.44, 22.78, 29.72, 38.06, 46.39, 52.78, 54.72, 55.83,
+    56.11, 56.11, 56.39, 56.11, 56.11, 56.11, 56.11, 56.39, 56.39, 56.39, 56.11, 56.11, 56.11, 56.39, 56.11, 56.39, 56.39,
+    ...Array(16).fill(56.11),
+    55.56, 54.72, 53.06, 50.56, 49.72, 45.83, 41.39, 36.67, 31.11, 26.67, 21.67, 16.94, 13.61, 8.33, 5.28, 2.5, .56,
+  ];
+  const v = $('idleVideo');
+  let i = 0, on = false;
+
+  function follow() {
+    if (!on) return;
+    let x = 0;
+    if (v.src.endsWith('idle-b.mp4')) {
+      const t = v.currentTime * 4, k = Math.floor(t);
+      const a = PAN[k] || 0, b = PAN[k + 1] || 0;
+      x = a + (b - a) * (t - k);
+    }
+    els.candles.style.transform = x ? `translateX(${x}%)` : '';
+    requestAnimationFrame(follow);
+  }
+  function load() { v.src = CLIPS[i]; v.play().catch(() => {}); }   // 不能自動播放時，就停在靜態圖
+  v.addEventListener('playing', () => { if (on) v.classList.add('on'); });
+  v.addEventListener('ended', () => { i = (i + 1) % CLIPS.length; load(); });
+
+  return {
+    play() {
+      if (on || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      on = true;
+      load();
+      requestAnimationFrame(follow);
+    },
+    stop() {
+      on = false;
+      v.pause();
+      v.classList.remove('on');
+      els.candles.style.transform = '';
+    },
+  };
+})();
+
 async function startGame() {
+  idleAnim.stop();
   tdgAnim.unlock();
   els.start.hidden = true;
   els.result.hidden = true;
@@ -389,6 +436,7 @@ async function startGame() {
     els.hint.textContent = micErrorText(e);
     els.start.textContent = '再試一次';
     els.start.hidden = false;
+    idleAnim.play();
     return;
   }
 
@@ -561,3 +609,4 @@ if (new URLSearchParams(location.search).has('edit')) {
 // ================== 初始化 ==================
 buildCandles();
 updateScore();
+if (!QS.has('edit')) idleAnim.play();

@@ -60,6 +60,8 @@ body {
           mask-image: linear-gradient(180deg, #000 0%, #000 66.5%, transparent 71%);
 }
 .tdg-video.ready { opacity: 1; }
+.idle-video { opacity: 0; transition: opacity .4s; }
+.idle-video.on { opacity: 1; }
 /* 上方壓暗讓分數好讀、下方壓暗讓按鈕好讀 */
 .frame::after {
   content: "";
