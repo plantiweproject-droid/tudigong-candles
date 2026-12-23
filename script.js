@@ -20,7 +20,6 @@ const CONFIG = {
   TOTAL: 18,
   FADE_MS: 400,           // 與 .idle-video 的淡出時間一致
   CALIBRATE_MS: 1200,     // 開始前錄多久環境音當基準
-  NEUTRAL_MS: 300,        // 點完蠟燭後要先安靜這麼久，才接受第一口氣（避免祝賀聲被當成吹氣）
   LEVELS: { weak: 1.0, medium: 1.5, strong: 2.5, very: 4.0 },   // 目前音量 ÷ 門檻
   START_MS: 120,          // 吹氣特徵要連續出現多久，才成立一次吹氣事件
   END_MS: 180,            // 訊號中斷多久，視為這口氣結束
@@ -154,7 +153,7 @@ let round = {};
 let lastReading = { rms: 0, flatness: 0, level: 'none' };
 let lastError = '';
 
-function newDetector() { return { state: 'arming', quietSince: null, pendingStart: 0, lastValid: 0, cooldownUntil: 0, ev: null }; }
+function newDetector() { return { state: 'idle', pendingStart: 0, lastValid: 0, cooldownUntil: 0, ev: null }; }
 
 function levelOf(ratio) {
   const L = CONFIG.LEVELS;
@@ -163,14 +162,6 @@ function levelOf(ratio) {
   if (ratio >= L.medium) return 'medium';
   if (ratio >= L.weak) return 'weak';
   return 'none';
-}
-
-// 這口氣到目前為止「最多可以熄幾根」
-function budgetFor(e, now) {
-  const [min, max] = BUDGET[e.peak] || [0, 0];
-  if (max === 0) return 0;
-  const extra = Math.floor(Math.max(0, now - e.start - CONFIG.START_MS) / CONFIG.STEP_MS);
-  return Math.min(max, min + extra);
 }
 
 // 這口氣到目前為止「最多可以熄幾根」
@@ -201,11 +192,6 @@ function tick() {
   lastReading = { rms, flatness, level };
 
   switch (det.state) {
-    case 'arming':                                   // 先等一小段安靜
-      if (isBlowSound) det.quietSince = null;
-      else if (det.quietSince == null) det.quietSince = now;
-      else if (now - det.quietSince >= CONFIG.NEUTRAL_MS) det.state = 'idle';
-      break;
     case 'idle':
       if (isBlowSound) { det.state = 'pending'; det.pendingStart = now; }
       break;
@@ -394,7 +380,7 @@ function playCake() {
 
 // 蠟燭點完、環境音校正完：立刻開始倒數
 function startRound() {
-  threshold = Math.max(mic.info.baseline * cfg.noiseMult, cfg.minRms) / sens();
+  threshold = ShenkaConfig.blowThreshold(mic.info.baseline, cfg) / sens();
   els.hint.textContent = '請對著麥克風吹氣！';
   deadline = performance.now() + cfg.roundSeconds * 1000;
   if (!game.go('PLAYING')) return;
@@ -435,7 +421,7 @@ function onEnter(state) {
       idleAnim.stop();                                    // 待機影片淡出回場景圖（CSS .4s）
       resetRound();
       els.start.hidden = true;
-      els.hint.textContent = '蠟燭點燃中…';
+      els.hint.textContent = '先不要吹，蠟燭點燃中…';
       game.later(CONFIG.FADE_MS, () => game.go('LIGHTING'));
       break;
     }

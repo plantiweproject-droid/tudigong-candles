@@ -3,7 +3,7 @@
 (function (root) {
   const KEY = 'shenka-v6-config';
   const DEFAULTS = {
-    roundSeconds: 15, resultSeconds: 5, lightingMs: 1200,
+    roundSeconds: 20, resultSeconds: 5, lightingMs: 1200,
     voice: true, touch: true, cake: true,
     playlist: ['assets/idle.mp4'],
     sens: 1, noiseMult: 2.5, minRms: 0.012, flatness: 0.05,   // v5 的吹氣靈敏度
@@ -16,6 +16,11 @@
   // shortcut: 語音辨識效果差，暫時停用；改回 true 就恢復（voice-recognition.js 保留著）
   const VOICE_AVAILABLE = false;
   const VIDEO_PATH = /^assets\/(?!.*\.\.)[^\\?#:]+\.(mp4|webm)$/i;
+
+  // 校正時若有人搶先吹氣，環境音會量得過高、整局吹不熄，所以門檻要有上限
+  // shortcut: 固定上限，環境音 RMS 長期高於 0.06 的場地要調高
+  const MAX_THRESHOLD = 0.06;
+  const blowThreshold = (baseline, c) => Math.max(Math.min(baseline * c.noiseMult, MAX_THRESHOLD), c.minRms);
 
   function sanitize(src) {
     const s = src && typeof src === 'object' ? src : {};
@@ -43,7 +48,7 @@
     return clean;
   }
 
-  const api = { KEY, VOICE_AVAILABLE, DEFAULTS, RANGES, sanitize, load, save };
+  const api = { KEY, VOICE_AVAILABLE, DEFAULTS, RANGES, blowThreshold, sanitize, load, save };
   if (typeof module !== 'undefined') module.exports = api;
   root.ShenkaConfig = api;
 })(typeof window !== 'undefined' ? window : globalThis);
