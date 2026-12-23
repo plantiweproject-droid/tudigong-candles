@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>版面編輯器｜土地公陪你吹蠟燭</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header id="bar">
+    <strong>版面編輯器</strong>
+    <button id="undo" title="⌘Z">↶ 復原</button>
+    <button id="redo" title="⇧⌘Z">↷ 重做</button>
+    <span class="sep"></span>
+    <label><input type="checkbox" id="grid"> 格線</label>
+    <label><input type="checkbox" id="guides" checked> 中心線</label>
+    <label><input type="checkbox" id="snap" checked> 吸附</label>
+    <span class="sep"></span>
+    <button id="zoomOut">−</button><button id="zoomFit">符合視窗</button><span id="zoomText">100%</span><button id="zoomIn">＋</button>
+    <span class="grow"></span>
+    <span id="status" role="status"></span>
+    <button id="importJson">匯入 JSON</button>
+    <button id="exportJson">匯出 JSON</button>
+    <button id="exportCss">匯出 CSS</button>
+    <button id="resetAll">全部重設</button>
+    <button id="publish" class="primary">套用到遊戲</button>
+  </header>
+
+  <aside id="left">
+    <h2>圖層</h2>
+    <ul id="layers"></ul>
+    <button id="addAsset">＋ 加入圖片（SVG／PNG）</button>
+    <button id="addFont">＋ 匯入字型</button>
+    <p class="note">場景圖、角色影片、燭芯、火焰、麥克風與計分都受保護，這裡改不到。</p>
+  </aside>
+
+  <main id="stage" tabindex="0">
+    <div id="world">
+      <iframe id="game" src="../index.html?preview=1" title="遊戲預覽" scrolling="no" tabindex="-1"></iframe>
+      <svg id="overlay" viewBox="0 0 390 691" width="390" height="691"></svg>
+    </div>
+  </main>
+
+  <aside id="right"><h2>屬性</h2><div id="inspector"></div></aside>
+
+  <footer id="preview">
+    <label>預覽狀態 <select id="state"></select></label>
+    <label>分數 <input type="range" id="simScore" min="0" max="18" step="1" value="0"><output id="simScoreText">0</output></label>
+    <label>剩餘秒數 <input type="range" id="simTime" min="0" max="15" step="1" value="15"><output id="simTimeText">15</output></label>
+    <span class="sep"></span>
+    <button id="play">▶ 播放</button>
+    <input type="range" id="seek" min="0" max="1000" value="0" aria-label="影片時間軸">
+    <output id="timeText">0.0s</output>
+  </footer>
+
+  <input type="file" id="fileAsset" accept=".svg,.png,image/svg+xml,image/png" hidden>
+  <input type="file" id="fileFont" accept=".otf,.ttf,.woff,.woff2" hidden>
+  <input type="file" id="fileJson" accept=".json,application/json" hidden>
+
+  <script src="design.js"></script>
+  <script src="apply.js"></script>
+  <script src="editor.js"></script>
+</body>
+</html>
