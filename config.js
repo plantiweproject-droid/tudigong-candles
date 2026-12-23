@@ -6,7 +6,7 @@
     roundSeconds: 20, resultSeconds: 5, lightingMs: 1200,
     voice: true, touch: true, cake: true,
     playlist: ['assets/idle.mp4'],
-    sens: 1, noiseMult: 2.5, minRms: 0.012, flatness: 0.05,   // v5 的吹氣靈敏度
+    sens: 1.5, noiseMult: 2.5, minRms: 0.012, flatness: 0.05,   // sens 1.5：使用者實測選定（v5 是 1）
     deviceId: '',
   };
   const RANGES = {
