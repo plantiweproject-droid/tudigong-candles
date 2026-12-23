@@ -1,0 +1,12 @@
+/* 結算拆卡包動畫的圖層；時間與位置都在 result-animation.js 的 RESULT_ANIMATION */
+/* 排版屬性只影響備援文字（動畫圖層都是絕對定位） */
+.result { position: absolute; inset: 0; z-index: 10; overflow: hidden; display: flex; align-items: center; justify-content: center; font-size: 34px; color: #fff; }
+.result[hidden] { display: none; }
+.rs-dim { position: absolute; inset: 0; background: #000; }
+.rs-clip, .rs-pack { position: absolute; inset: 0; }
+.rs-card { position: absolute; }
+.rs-art { display: block; width: 100%; height: 100%; overflow: visible; }
+.rs-art [data-pop] { transform-box: fill-box; transform-origin: center; }
+.rs-white { position: absolute; inset: 0; border-radius: 14.22px; background: #fff; }
+.rs-body, .rs-strip { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rs-cut { position: absolute; width: 56px; height: 2px; margin: -1px 0 0 -44px; border-radius: 2px; background: linear-gradient(90deg, rgba(255,255,255,0), #fff 80%); box-shadow: 0 0 5px rgba(255,255,255,.8); }

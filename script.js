@@ -1,13 +1,13 @@
 'use strict';
 
 /* =========================================================
-   《土地公陪你吹蠟燭》V2
-   - 只有玩家透過麥克風真實吹氣才會熄滅蠟燭
-   - 土地公只做同步吹氣動畫，不會自己熄蠟燭
-   - 一口連續吹氣 = 一個吹氣事件，依「最高強度 + 持續時間」決定可熄幾根
+   《土地公陪你吹蠟燭》v6 展場版
+   - 流程由 game-state.js 的狀態機控制，可長時間無人值守連續運作
+   - 啟動：說「生日快樂」、按開始按鈕，或工作人員按空白鍵
+   - 只有玩家透過麥克風真實吹氣才會熄滅蠟燭（?admin=1 的模擬除外）
    ========================================================= */
 
-// ================== 可調整參數（測試時主要調這裡） ==================
+// ================== 固定參數（沿用 v5，難度不變） ==================
 // 土地公吹氣影片（5 秒）的分段，單位：秒。換影片時依實際動作調整。
 const VIDEO = {
   START_AT: 1.7,     // 玩家開始吹 → 從這裡播（跳過前面慢慢吸氣，反應比較快）：身體前傾、嘟嘴
@@ -17,25 +17,16 @@ const VIDEO = {
 };
 
 const CONFIG = {
-  TOTAL: 18,              // 蠟燭總數
-  ROUND_SECONDS: 20,      // 每局秒數；0 = 不限時（但不限時就一定會吹滿 18 根）
-
+  TOTAL: 18,
+  FADE_MS: 400,           // 與 .idle-video 的淡出時間一致
   CALIBRATE_MS: 1200,     // 開始前錄多久環境音當基準
-  NOISE_MULT: 2.5,        // 吹氣門檻 = 環境音 RMS × 這個倍數
-  MIN_RMS: 0.012,         // 門檻最低值，避免很安靜的房間太敏感
-
-  // 頻譜平坦度：吹氣是「沙沙的」寬頻雜訊（數值高），
-  // 說話、唱歌、音樂有明顯音高（數值低）。用來擋掉非吹氣聲音。
-  FLATNESS_MIN: 0.05,
-
-  // 強度級距：目前音量 ÷ 門檻
-  LEVELS: { weak: 1.0, medium: 1.5, strong: 2.5, very: 4.0 },
-
+  NEUTRAL_MS: 300,        // 點完蠟燭後要先安靜這麼久，才接受第一口氣（避免祝賀聲被當成吹氣）
+  LEVELS: { weak: 1.0, medium: 1.5, strong: 2.5, very: 4.0 },   // 目前音量 ÷ 門檻
   START_MS: 120,          // 吹氣特徵要連續出現多久，才成立一次吹氣事件
   END_MS: 180,            // 訊號中斷多久，視為這口氣結束
-  COOLDOWN_MS: 600,       // 一口氣結束後的冷卻時間，期間不判定新吹氣
+  COOLDOWN_MS: 600,       // 一口氣結束後的冷卻時間
   STEP_MS: 350,           // 同一口氣每多吹這麼久，可在該級距內多熄一根
-  STAGGER_MS: 90,         // 一次熄多根時，每根之間的間隔（視覺用）
+  STAGGER_MS: 90,         // 一次熄多根時的間隔（視覺用）
 };
 
 // 每個強度級距一口氣可熄滅的數量 [最少, 最多]
@@ -46,30 +37,27 @@ const BUDGET = {
   very:   [4, 6],
 };
 
-const BLESSINGS = [
-  [0, 3,   '慢慢來，好運會來！'],
-  [4, 8,   '福氣正在累積中！'],
-  [9, 13,  '今年一定順順利利！'],
-  [14, 17, '福氣滿滿，心想事成！'],
-  [18, 18, '十八根全滅，好運大滿貫！'],
-];
-
 // ================== DOM ==================
 const $ = id => document.getElementById(id);
 const els = {
   stage: $('frame'), tdg: $('frame'), candles: $('flames'),
-  score: $('score'), scoreText: $('scoreText'), remain: $('remain'),
-  hint: $('hint'), meter: $('meterBar'), timer: $('timerBar'),
-  start: $('start'), result: $('result'), finalScore: $('finalScore'),
-  blessing: $('blessing'), replay: $('replay'), debug: $('debug'),
+  remain: $('remain'), timeLeft: $('timeLeft'), timeTip: $('timeTip'), countdown: $('countdown'), hint: $('hint'),
+  start: $('start'), result: $('result'), debug: $('debug'), cake: $('cakeVideo'),
+  setup: $('micSetup'), error: $('deviceError'), errorText: $('deviceErrorText'), retry: $('deviceRetry'),
 };
 
-// 網址加 ?debug=1 會顯示即時數值，方便現場調參數
 const QS = new URLSearchParams(location.search);
 const DEBUG = QS.has('debug');
-// 網址加 ?sens=1.5 可以讓吹氣更容易觸發（數字越大越敏感），現場不用改程式
-const SENS = Math.min(4, Math.max(0.25, parseFloat(QS.get('sens')) || 1));
+const EDIT_MODE = QS.has('edit');
+const PREVIEW = QS.get('preview') === '1';          // 版面編輯器的預覽框：只提供函式，不啟動流程
+const RESULT_PREVIEW = QS.get('resultPreview') === '1';   // 結算預覽：不啟動流程、不開麥克風
+window.SHENKA_ADMIN = QS.get('admin') === '1';
+const URL_SENS = parseFloat(QS.get('sens'));        // ?sens=1.5 優先於設定值
 els.debug.hidden = !DEBUG;
+
+let cfg = ShenkaConfig.load();
+const sens = () => Math.min(4, Math.max(0.25, URL_SENS || cfg.sens));
+const game = ShenkaState.createGame(onEnter);
 
 // ================== 蠟燭 ==================
 let candles = [];   // { el, lit, front, dist }
@@ -103,7 +91,7 @@ function buildCandles() {
   const midY = (Math.min(...ys) + Math.max(...ys)) / 2;
   wicks.forEach(([x, y], i) => {
     const el = document.createElement('div');
-    el.className = 'candle';
+    el.className = 'candle unlit';   // 進入遊戲才點火
     el.style.left = x + '%';
     el.style.top = y + '%';
     el.style.setProperty('--dir', (0.8 + (i % 3) * 0.2).toFixed(2));
@@ -116,13 +104,18 @@ function buildCandles() {
 }
 
 function updateScore() {
-  els.score.textContent = String(score).padStart(2, '0');
-  els.scoreText.textContent = score;
   els.remain.textContent = CONFIG.TOTAL - score;
 }
 
-// 每根蠟燭只會熄滅、計分一次
-function extinguishNext() {
+// 最後 3 秒收起小字，在原位置改顯示大字
+function showTime(sec) {
+  els.timeLeft.textContent = sec;
+  els.timeTip.classList.toggle('last', sec <= 3);
+  els.countdown.textContent = sec >= 1 && sec <= 3 ? sec : '';
+}
+
+// 熄一根。只有 PLAYING 狀態能呼叫得到分數
+function extinguishOne() {
   const c = order.find(c => c.lit);
   if (!c) return;
   c.lit = false;
@@ -130,82 +123,18 @@ function extinguishNext() {
   const smoke = document.createElement('div');
   smoke.className = 'smoke';
   c.el.appendChild(smoke);
-  setTimeout(() => smoke.remove(), 1600);
+  game.later(1600, () => smoke.remove());
   score++;
   updateScore();
-  if (score >= CONFIG.TOTAL) endGame();
 }
 
-// ================== 麥克風 ==================
-let audioCtx = null, analyser = null, stream = null, timeBuf, freqBuf;
-
-async function openMic() {
-  if (!window.isSecureContext) throw new Error('INSECURE');
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('UNSUPPORTED');
-
-  // iPhone 規定 AudioContext 要在點擊當下建立
-  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-  audioCtx.resume();
-
-  // 關掉降噪 / 自動增益，不然吹氣聲會被當成雜訊濾掉
-  stream = await navigator.mediaDevices.getUserMedia({
-    audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-  });
-  await audioCtx.resume();
-
-  const src = audioCtx.createMediaStreamSource(stream);
-  analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 2048;
-  analyser.smoothingTimeConstant = 0.2;
-  src.connect(analyser);
-  timeBuf = new Float32Array(analyser.fftSize);
-  freqBuf = new Float32Array(analyser.frequencyBinCount);
-}
-
-function closeMic() {
-  if (stream) stream.getTracks().forEach(t => t.stop());
-  if (audioCtx) audioCtx.close();
-  stream = audioCtx = analyser = null;
-}
-
-// 回傳 RMS 音量與頻譜平坦度
-function analyse() {
-  analyser.getFloatTimeDomainData(timeBuf);
-  let sq = 0;
-  for (let i = 0; i < timeBuf.length; i++) sq += timeBuf[i] * timeBuf[i];
-  const rms = Math.sqrt(sq / timeBuf.length);
-
-  analyser.getFloatFrequencyData(freqBuf);
-  const binHz = audioCtx.sampleRate / analyser.fftSize;
-  const lo = Math.max(1, Math.floor(100 / binHz));
-  const hi = Math.min(freqBuf.length - 1, Math.floor(4000 / binHz));
-  let logSum = 0, linSum = 0, n = 0;
-  for (let i = lo; i <= hi; i++) {
-    // 乘上頻率做「預強調」：吹氣的風切聲低頻特別重，補償後才看得出它是寬頻雜訊
-    const p = Math.pow(10, Math.max(freqBuf[i], -140) / 10) * (i * binHz / 1000);
-    logSum += Math.log(p);
-    linSum += p;
-    n++;
-  }
-  const flatness = n && linSum > 0 ? Math.exp(logSum / n) / (linSum / n) : 0;
-  return { rms, flatness };
-}
-
-// 錄一段環境音，取第 80 百分位數當噪音基準
-function calibrate(ms) {
-  return new Promise(resolve => {
-    const vals = [];
-    const end = performance.now() + ms;
-    (function step() {
-      vals.push(analyse().rms);
-      if (performance.now() < end) requestAnimationFrame(step);
-      else {
-        vals.sort((a, b) => a - b);
-        resolve(vals[Math.floor(vals.length * 0.8)] || 0);
-      }
-    })();
-  });
-}
+// ================== 模組 ==================
+const mic = createMicrophone({ getDeviceId: () => cfg.deviceId, onFault: msg => deviceFault(msg) });
+const voice = ShenkaVoice.createVoiceRecognizer({
+  Recognition: window.SpeechRecognition || window.webkitSpeechRecognition,
+  onMatch: () => requestGameStart('voice'),
+  onStatus: () => { if (game.state === 'IDLE') showIdleUi(); },
+});
 
 function micErrorText(e) {
   switch (e.name === 'Error' ? e.message : e.name) {
@@ -213,19 +142,19 @@ function micErrorText(e) {
     case 'UNSUPPORTED':     return '這個瀏覽器不支援麥克風，請用 Safari 或 Chrome 開啟';
     case 'NotAllowedError': return '麥克風權限被拒絕了，請在瀏覽器設定允許後再試一次';
     case 'NotFoundError':   return '找不到麥克風';
+    case 'SUSPENDED':       return '瀏覽器暫停了音訊，請點一下「重試」';
     default:                return '麥克風無法啟動，請用 Safari 或 Chrome 開啟再試一次';
   }
 }
 
 // ================== 吹氣事件判定 ==================
 const LEVEL_ORDER = ['none', 'weak', 'medium', 'strong', 'very'];
+let det, owed, lastOutAt, smooth, deadline, raf = 0, threshold = cfg.minRms;
+let round = {};
+let lastReading = { rms: 0, flatness: 0, level: 'none' };
+let lastError = '';
 
-let playing = false, threshold = 1, smooth = 0;
-let state = 'idle';            // idle → pending → blowing → cooldown → idle
-let pendingStart = 0, lastValid = 0, cooldownUntil = 0;
-let ev = null;                 // 目前這口氣 { start, peak, counted }
-let owed = 0, lastOutAt = 0;   // 已判定要熄、但還在依序播放的數量
-let roundEnd = 0, blowCount = 0;
+function newDetector() { return { state: 'arming', quietSince: null, pendingStart: 0, lastValid: 0, cooldownUntil: 0, ev: null }; }
 
 function levelOf(ratio) {
   const L = CONFIG.LEVELS;
@@ -244,81 +173,89 @@ function budgetFor(e, now) {
   return Math.min(max, min + extra);
 }
 
-function tick(now) {
-  if (!playing) return;
+// 這口氣到目前為止「最多可以熄幾根」
+function budgetFor(e, now) {
+  const [min, max] = BUDGET[e.peak] || [0, 0];
+  if (max === 0) return 0;
+  const extra = Math.floor(Math.max(0, now - e.start - CONFIG.START_MS) / CONFIG.STEP_MS);
+  return Math.min(max, min + extra);
+}
 
-  const { rms, flatness } = analyse();
+function analyseNow() {
+  const { rms, flatness } = mic.read(threshold);
+  const ratio = rms / threshold;
+  return { rms, flatness, level: ratio >= CONFIG.LEVELS.weak && flatness >= cfg.flatness ? levelOf(ratio) : 'none' };
+}
+
+function tick() {
+  raf = 0;
+  if (game.state !== 'PLAYING') return;
+  const now = performance.now();                     // 單調時鐘，不用畫格數計時
+  if (now >= deadline) return finishRound();
+
+  const { rms, flatness } = mic.read(threshold);
   smooth += (rms - smooth) * 0.4;
   const ratio = smooth / threshold;
-  const isBlowSound = ratio >= CONFIG.LEVELS.weak && flatness >= CONFIG.FLATNESS_MIN;
+  const isBlowSound = ratio >= CONFIG.LEVELS.weak && flatness >= cfg.flatness;
   const level = isBlowSound ? levelOf(ratio) : 'none';
+  lastReading = { rms, flatness, level };
 
-  switch (state) {
+  switch (det.state) {
+    case 'arming':                                   // 先等一小段安靜
+      if (isBlowSound) det.quietSince = null;
+      else if (det.quietSince == null) det.quietSince = now;
+      else if (now - det.quietSince >= CONFIG.NEUTRAL_MS) det.state = 'idle';
+      break;
     case 'idle':
-      if (isBlowSound) { state = 'pending'; pendingStart = now; }
+      if (isBlowSound) { det.state = 'pending'; det.pendingStart = now; }
       break;
-
     case 'pending':
-      if (!isBlowSound) state = 'idle';
-      else if (now - pendingStart >= CONFIG.START_MS) {
-        state = 'blowing';
-        ev = { start: pendingStart, peak: level, counted: 0 };
-        lastValid = now;
-        blowCount++;
-      }
-      break;
-
+      if (!isBlowSound) { det.state = 'idle'; break; }
+      if (now - det.pendingStart < CONFIG.START_MS) break;
+      det.state = 'blowing';
+      det.ev = { start: det.pendingStart, peak: level, counted: 0 };
+      // 成立的當下就往下算額度，第一口氣不會漏掉
     case 'blowing':
       if (isBlowSound) {
-        lastValid = now;
-        if (LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(ev.peak)) ev.peak = level;
-        const b = budgetFor(ev, now);
-        if (b > ev.counted) {           // 只加「新增」的額度，不會重複計分
-          owed += b - ev.counted;
-          ev.counted = b;
+        det.lastValid = now;
+        if (LEVEL_ORDER.indexOf(level) > LEVEL_ORDER.indexOf(det.ev.peak)) det.ev.peak = level;
+        const b = budgetFor(det.ev, now);
+        if (b > det.ev.counted) {                    // 只加「新增」的額度，不會重複計分
+          owed += b - det.ev.counted;
+          det.ev.counted = b;
         }
-      } else if (now - lastValid > CONFIG.END_MS) {
-        state = 'cooldown';
-        cooldownUntil = now + CONFIG.COOLDOWN_MS;
+      } else if (now - det.lastValid > CONFIG.END_MS) {
+        det.state = 'cooldown';
+        det.cooldownUntil = now + CONFIG.COOLDOWN_MS;
       }
       break;
-
     case 'cooldown':
-      if (now >= cooldownUntil) state = 'idle';
+      if (now >= det.cooldownUntil) det.state = 'idle';
       break;
   }
 
-  // 依序熄滅（每根都來自真實吹氣事件）
   if (owed > 0 && now - lastOutAt >= CONFIG.STAGGER_MS) {
     owed--;
     lastOutAt = now;
-    extinguishNext();
-    if (!playing) return;
+    extinguishOne();
+    if (score >= CONFIG.TOTAL) return finishRound();
   }
 
-  // 視覺回饋
   renderFlames(isBlowSound ? ratio : 0);
-  tdgAnim.update(state === 'blowing');
-  els.meter.style.width = isBlowSound ? Math.min(100, ratio / CONFIG.LEVELS.very * 100) + '%' : '0%';
-  const hint = state === 'blowing' ? '土地公陪你一起吹！' : '請對著麥克風吹氣！';
+  tdgAnim.update(det.state === 'blowing');
+  const hint = det.state === 'blowing' ? '土地公陪你一起吹！' : '請對著麥克風吹氣！';
   if (els.hint.textContent !== hint) els.hint.textContent = hint;
+  showTime(Math.max(0, Math.ceil((deadline - now) / 1000)));
 
-  // 計時
-  if (CONFIG.ROUND_SECONDS > 0) {
-    const left = roundEnd - now;
-    els.timer.style.width = Math.max(0, left / (CONFIG.ROUND_SECONDS * 1000) * 100) + '%';
-    if (left <= 0) { endGame(); return; }
-  }
+  raf = requestAnimationFrame(tick);
+}
 
-  if (DEBUG) {
-    els.debug.textContent =
-      `RMS ${rms.toFixed(3)}  門檻 ${threshold.toFixed(3)}  倍數 ${ratio.toFixed(2)}\n` +
-      `平坦度 ${flatness.toFixed(3)}（需 ≥ ${CONFIG.FLATNESS_MIN}）\n` +
-      `狀態 ${state}  目前強度 ${level}  本口最高 ${ev ? ev.peak : '-'}\n` +
-      `第 ${blowCount} 口氣  待熄 ${owed}`;
-  }
-
-  requestAnimationFrame(tick);
+// 時間到或全部吹熄。期限前已經賺到、還在排隊的蠟燭一次熄完
+function finishRound() {
+  if (game.state !== 'PLAYING') return;
+  while (owed > 0 && score < CONFIG.TOTAL) { owed--; extinguishOne(); }
+  owed = 0;
+  game.go('RESULT');
 }
 
 // 微弱：輕微傾斜；中等：明顯傾斜；強烈以上：劇烈晃動
@@ -331,10 +268,8 @@ function renderFlames(ratio) {
   els.stage.classList.toggle('gust', ratio >= L.strong);
 }
 
-// ================== 遊戲流程 ==================
 // ================== 土地公吹氣影片 ==================
 // 影片頭尾都是平常姿勢，暫停在第 0 秒時跟靜態圖一模一樣。
-// 玩家開始吹 → 從頭播（吸氣→吹）；一直吹 → 在 LOOP 段落重複；停止 → 播完放鬆段後停回第 0 秒。
 const tdgAnim = (() => {
   const v = $('tdgVideo');
   let ready = false, wantBlow = false;
@@ -350,6 +285,7 @@ const tdgAnim = (() => {
     });
   }
   return {
+    reset() { wantBlow = false; if (!v) return; v.pause(); v.currentTime = 0; els.tdg.classList.remove('blowing'); },
     // iOS 需要在使用者點擊時先播一次影片才允許之後自動播放
     unlock() {
       if (!v) return;
@@ -372,201 +308,262 @@ const tdgAnim = (() => {
   };
 })();
 
-// ================== 開場待機動畫 ==================
-// 三支影片頭尾都等於場景靜態圖，所以能直接接著播、隨時淡回靜態圖
-const idleAnim = (() => {
-  const CLIPS = ['assets/idle-a.mp4', 'assets/idle-c.mp4', 'assets/idle-b.mp4'];
-  // idle-b 鏡頭會橫移：蛋糕往右移了多少（畫面寬度 %），每 0.25 秒一筆，讓火焰跟著走。換影片要重量
-  const PAN = [
-    ...Array(26).fill(0),
-    .56, 2.78, 7.5, 14.44, 22.78, 29.72, 38.06, 46.39, 52.78, 54.72, 55.83,
-    56.11, 56.11, 56.39, 56.11, 56.11, 56.11, 56.11, 56.39, 56.39, 56.39, 56.11, 56.11, 56.11, 56.39, 56.11, 56.39, 56.39,
-    ...Array(16).fill(56.11),
-    55.56, 54.72, 53.06, 50.56, 49.72, 45.83, 41.39, 36.67, 31.11, 26.67, 21.67, 16.94, 13.61, 8.33, 5.28, 2.5, .56,
-  ];
-  const v = $('idleVideo');
-  let i = 0, on = false;
+// ================== 狀態 ==================
+const idleAnim = ShenkaIdle.createIdlePlayer([$('idleVideo'), $('idleVideo2')], () => cfg.playlist);
+const IDLE_HINT = () => {
+  const custom = window.SHENKA_DESIGN?.elements?.hint?.text;
+  if (custom != null) return custom;
+  if (!(cfg.voice && voice.status === 'listening')) return '按下開始，土地公陪你一起吹';
+  return touchAllowed() ? '說「生日快樂」或按下開始' : '請說「生日快樂」';
+};
+// 語音壞掉時，就算後台關了觸控也要讓玩家能開始
+const touchAllowed = () => cfg.touch || !['listening', 'off'].includes(voice.status);
 
-  function follow() {
-    if (!on) return;
-    let x = 0;
-    if (v.src.endsWith('idle-b.mp4')) {
-      const t = v.currentTime * 4, k = Math.floor(t);
-      const a = PAN[k] || 0, b = PAN[k + 1] || 0;
-      x = a + (b - a) * (t - k);
-    }
-    els.candles.style.transform = x ? `translateX(${x}%)` : '';
-    requestAnimationFrame(follow);
-  }
-  function load() { v.src = CLIPS[i]; v.play().catch(() => {}); }   // 不能自動播放時，就停在靜態圖
-  v.addEventListener('playing', () => { if (on) v.classList.add('on'); });
-  v.addEventListener('ended', () => { i = (i + 1) % CLIPS.length; load(); });
+function showIdleUi() {
+  els.hint.textContent = IDLE_HINT();
+  els.start.hidden = !touchAllowed();
+  els.setup.hidden = mic.live();
+}
+function syncVoice() {
+  if (game.state === 'IDLE' && cfg.voice && !['denied', 'prompt'].includes(mic.info.permission)) voice.start();
+  else voice.stop();
+}
 
-  return {
-    play() {
-      if (on || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      on = true;
-      load();
-      requestAnimationFrame(follow);
-    },
-    stop() {
-      on = false;
-      v.pause();
-      v.classList.remove('on');
-      els.candles.style.transform = '';
-    },
-  };
-})();
-
-async function startGame() {
-  idleAnim.stop();
-  tdgAnim.unlock();
-  els.start.hidden = true;
-  els.result.hidden = true;
+// 拆卡包結算。整段（含最後的閱讀停留）播完才往下走；換局或強制返回時中止
+let resultRun = new AbortController();
+function stopResult() { resultRun.abort(); els.result.hidden = true; }
+function playResult() {
+  const next = () => game.go('CAKE_CUTTING');
+  const resultHoldMs = cfg.resultSeconds * 1000;
+  resultRun = new AbortController();
+  const { signal } = resultRun;
+  playBlindPackResult({ score, totalCandles: CONFIG.TOTAL, resultHoldMs, signal }).then(next, e => {
+    if (signal.aborted) return;
+    lastError = e.message;                           // 動畫本身壞掉：只顯示分數，流程照走
+    els.result.textContent = `成功熄滅 ${score} 根`;
+    els.result.hidden = false;
+    game.later(resultHoldMs, next);
+  });
+  // 分頁被蓋住時瀏覽器會停掉動畫，用計時器保證不會卡在結算
+  try { game.later(ShenkaResult.timeline(score, resultHoldMs).end + 3000, next); } catch (e) { /* 素材壞掉時由上面處理 */ }
+}
+function stopCake() {
+  const v = els.cake;
+  v.onended = v.onerror = v.onplaying = null;
+  v.pause();
+  v.classList.remove('on');
+  if (v.getAttribute('src')) { v.removeAttribute('src'); v.load(); }
+}
+// 清掉上一局所有暫時資料
+function resetRound() {
+  cancelAnimationFrame(raf); raf = 0;
+  det = newDetector();
+  owed = 0; lastOutAt = 0; deadline = 0; smooth = 0;
+  lastReading = { rms: 0, flatness: 0, level: 'none' };
+  mic.clearSim();
   buildCandles();
-  score = 0; owed = 0; ev = null; state = 'idle'; blowCount = 0; smooth = 0;
+  score = 0;
   updateScore();
-  els.timer.style.width = '100%';
+  showTime(cfg.roundSeconds);
+  stopResult();
+  stopCake();
+  renderFlames(0);
+  tdgAnim.reset();
+}
 
-  try {
-    await openMic();
-  } catch (e) {
-    console.error(e);
-    closeMic();
-    els.hint.textContent = micErrorText(e);
-    els.start.textContent = '再試一次';
-    els.start.hidden = false;
-    idleAnim.play();
+function playCake() {
+  const v = els.cake, mine = game.round;
+  let done = false, safety = 0;
+  const finish = () => { if (!done && mine === game.round) { done = true; game.go('RESETTING'); } };
+  if (!cfg.cake) { game.later(0, finish); return; }
+  v.onended = v.onerror = finish;                   // 檔案不存在或播放失敗就直接往下
+  v.onplaying = () => {
+    v.classList.add('on');
+    game.cancel(safety);
+    safety = game.later(Math.min(60000, (Number.isFinite(v.duration) ? v.duration * 1000 : 30000) + 3000), finish);
+  };
+  safety = game.later(8000, finish);                // 一直載不起來
+  v.muted = false;
+  v.src = 'assets/cake-cutting.mp4';
+  v.play().catch(e => {
+    if (e.name !== 'NotAllowedError') return finish();
+    v.muted = true;                                 // 沒有使用者手勢時只能靜音播
+    v.play().catch(finish);
+  });
+}
+
+// 蠟燭點完、環境音校正完：立刻開始倒數
+function startRound() {
+  threshold = Math.max(mic.info.baseline * cfg.noiseMult, cfg.minRms) / sens();
+  els.hint.textContent = '請對著麥克風吹氣！';
+  deadline = performance.now() + cfg.roundSeconds * 1000;
+  if (!game.go('PLAYING')) return;
+  if (round.preset != null) {                       // 後台測試結算畫面
+    for (let i = 0; i < round.preset; i++) extinguishOne();
+    finishRound();
     return;
   }
-
-  els.hint.textContent = '保持安靜一下，正在校正環境音…';
-  const base = await calibrate(CONFIG.CALIBRATE_MS);
-  threshold = Math.max(base * CONFIG.NOISE_MULT, CONFIG.MIN_RMS) / SENS;
-
-  els.hint.textContent = '請對著麥克風吹氣！';
-  playing = true;
-  lastOutAt = 0;
-  roundEnd = performance.now() + CONFIG.ROUND_SECONDS * 1000;
-  requestAnimationFrame(tick);
+  game.later(cfg.roundSeconds * 1000 + 30, finishRound);   // 分頁被暫停時的保險
+  raf = requestAnimationFrame(tick);
 }
 
-function blessingFor(n) {
-  const row = BLESSINGS.find(([lo, hi]) => n >= lo && n <= hi);
-  return row ? row[2] : BLESSINGS[0][2];
-}
-
-function endGame() {
-  if (!playing) return;
-  playing = false;
-  closeMic();                                 // 停止麥克風偵測
-  tdgAnim.update(false);                      // 土地公停止吹氣（影片播完放鬆段回到原姿勢）
-  renderFlames(0);
-  els.meter.style.width = '0%';
-
-  const allOut = score >= CONFIG.TOTAL;
-  els.hint.textContent = allOut ? '全部吹熄！' : '時間到！';
-  els.finalScore.textContent = score;
-  els.blessing.textContent = '土地公說：' + blessingFor(score);
-  celebrate(allOut);
-  setTimeout(() => { els.result.hidden = false; }, 700);
-}
-
-els.start.onclick = startGame;
-els.replay.onclick = startGame;
-
-// ================== 彩帶與煙火 ==================
-const fx = $('fx');
-const g = fx.getContext('2d');
-// 彩帶顏色取自參考圖色票：珊瑚紅、鈷藍、芥末黃、奶油白、天空藍、粉紅
-const COLORS = ['#d9705a', '#2c43a0', '#c99a52', '#f6ecd8', '#7fa3d1', '#e8a7b2'];
-let parts = [], fxRunning = false;
-
-function resizeFx() {
-  const dpr = window.devicePixelRatio || 1;
-  fx.width = innerWidth * dpr;
-  fx.height = innerHeight * dpr;
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-}
-addEventListener('resize', resizeFx);
-resizeFx();
-
-const pick = arr => arr[Math.floor(Math.random() * arr.length)];
-
-function ensureFx() {
-  if (!fxRunning) { fxRunning = true; requestAnimationFrame(drawFx); }
-}
-
-function burst(x, y) {
-  const color = pick(COLORS);
-  for (let i = 0; i < 70; i++) {
-    const a = Math.random() * Math.PI * 2, s = 2 + Math.random() * 4;
-    parts.push({ kind: 'spark', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s,
-                 life: 1, decay: 0.012 + Math.random() * 0.01, color, size: 2.5 });
-  }
-  ensureFx();
-}
-
-function confettiRain(n) {
-  for (let i = 0; i < n; i++) {
-    parts.push({ kind: 'paper', x: Math.random() * innerWidth, y: -20 - Math.random() * innerHeight * 0.5,
-                 vx: (Math.random() - 0.5) * 2, vy: 2 + Math.random() * 3,
-                 rot: Math.random() * Math.PI, vr: (Math.random() - 0.5) * 0.2,
-                 size: 6 + Math.random() * 5, color: pick(COLORS), life: 1, decay: 0.004 });
-  }
-  ensureFx();
-}
-
-function celebrate(big) {
-  confettiRain(big ? 160 : 80);
-  const n = big ? 6 : 2;
-  for (let i = 0; i < n; i++) {
-    setTimeout(() => burst(innerWidth * (0.2 + Math.random() * 0.6),
-                           innerHeight * (0.15 + Math.random() * 0.3)), i * 350);
-  }
-}
-
-function drawFx() {
-  g.clearRect(0, 0, innerWidth, innerHeight);
-  for (const p of parts) {
-    if (p.kind === 'spark') {
-      p.vx *= 0.98;
-      p.vy = p.vy * 0.98 + 0.05;
-    } else {
-      p.vy = Math.min(p.vy + 0.05, 4);
-      p.vx += Math.sin(p.y / 30) * 0.05;
-      p.rot += p.vr;
+function onEnter(state) {
+  els.stage.dataset.state = state;
+  switch (state) {
+    case 'INITIALIZING': {
+      els.start.hidden = true;
+      initialize();
+      break;
     }
-    p.x += p.vx;
-    p.y += p.vy;
-    p.life -= p.decay;
+    case 'IDLE':
+      round = {};
+      errorAttempts = 0;
+      els.error.hidden = true;
+      ShenkaResult.preload();
+      idleAnim.play();
+      syncVoice();
+      showIdleUi();
+      break;
 
-    g.globalAlpha = Math.max(0, p.life);
-    g.fillStyle = p.color;
-    if (p.kind === 'spark') {
-      g.beginPath();
-      g.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      g.fill();
-    } else {
-      g.save();
-      g.translate(p.x, p.y);
-      g.rotate(p.rot);
-      g.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
-      g.restore();
+    case 'TRANSITION': {
+      voice.stop();
+      els.setup.hidden = true;
+      tdgAnim.unlock();
+      // 在點擊當下就開麥克風（iOS 需要手勢）
+      round.mic = mic.ensure().then(() => null, e => e);
+      game.later(CONFIG.FADE_MS + cfg.lightingMs + 15000, () => { if (['TRANSITION', 'LIGHTING'].includes(game.state)) deviceFault('啟動麥克風逾時'); });
+      idleAnim.stop();                                    // 待機影片淡出回場景圖（CSS .4s）
+      resetRound();
+      els.start.hidden = true;
+      els.hint.textContent = '蠟燭點燃中…';
+      game.later(CONFIG.FADE_MS, () => game.go('LIGHTING'));
+      break;
+    }
+    case 'LIGHTING': {
+      const mine = game.round;
+      candles.forEach((c, i) => game.later(i * cfg.lightingMs / CONFIG.TOTAL, () => c.el.classList.remove('unlit')));
+      const lit = new Promise(ok => game.later(cfg.lightingMs, ok));
+      const calibrated = round.mic.then(err => {
+        if (mine !== game.round) return;
+        if (err) { if (round.test) { mic.info.baseline = 0; return; } throw err; }
+        return mic.calibrate(CONFIG.CALIBRATE_MS);
+      });
+      Promise.all([lit, calibrated])
+        .then(() => { if (mine === game.round && game.state === 'LIGHTING') startRound(); })
+        .catch(e => { if (mine === game.round) deviceFault(micErrorText(e)); });
+      break;
+    }
+    case 'RESULT': {
+      cancelAnimationFrame(raf); raf = 0;
+      renderFlames(0);
+      tdgAnim.update(false);
+      els.countdown.textContent = '';                     // 提早全部吹熄時收掉大字
+      els.hint.textContent = '';
+      playResult();
+      break;
+    }
+    case 'CAKE_CUTTING':
+      stopResult();
+      playCake();
+      break;
+
+    case 'RESETTING':
+      els.error.hidden = true;
+      resetRound();
+      els.hint.textContent = '準備下一位…';
+      game.later(400, () => game.go('IDLE'));
+      break;
+
+    case 'DEVICE_ERROR':
+      voice.stop();
+      idleAnim.stop();
+      resetRound();
+      mic.close();
+      els.start.hidden = true;
+      els.setup.hidden = true;
+      els.hint.textContent = '';
+      els.error.hidden = false;
+      break;
+  }
+}
+
+async function initialize() {
+  const mine = game.round;
+  els.hint.textContent = '準備中…';
+  // 已經授權過（展場重開機）就自動開麥克風；還沒授權則由工作人員按「啟用麥克風」
+  if (await mic.queryPermission() === 'granted') {
+    try { await mic.ensure(); await mic.calibrate(CONFIG.CALIBRATE_MS); }
+    catch (e) {
+      if (e.message !== 'SUSPENDED' && e.name !== 'NotAllowedError') {
+        if (mine === game.round) deviceFault(micErrorText(e));
+        return;
+      }
     }
   }
-  g.globalAlpha = 1;
-  parts = parts.filter(p => p.life > 0 && p.y < innerHeight + 40);
-  if (parts.length) requestAnimationFrame(drawFx);
-  else { fxRunning = false; g.clearRect(0, 0, innerWidth, innerHeight); }
+  if (mine === game.round) game.go('IDLE');
+}
+
+// ================== 裝置故障與復原 ==================
+let errorAttempts = 0, retryTimer = 0, recovering = false;
+function deviceFault(msg) {
+  lastError = msg;
+  els.errorText.textContent = msg;
+  if (game.state === 'BOOT') return;
+  if (game.state === 'DEVICE_ERROR') return;
+  game.go('DEVICE_ERROR');
+  scheduleRetry();
+}
+function scheduleRetry() {
+  game.cancel(retryTimer);
+  if (mic.info.permission === 'denied') return;       // 權限被拒不自動重試
+  retryTimer = game.later(Math.min(30000, 2000 * 2 ** errorAttempts++), recover);
+}
+async function recover() {
+  if (game.state !== 'DEVICE_ERROR' || recovering) return;
+  recovering = true;
+  try {
+    await mic.ensure();
+    game.go('RESETTING');
+  } catch (e) {
+    lastError = els.errorText.textContent = micErrorText(e);
+    scheduleRetry();
+  } finally { recovering = false; }
+}
+
+// ================== 啟動遊戲（所有方式都走這裡） ==================
+function requestGameStart(source, opts = {}) {
+  if (game.state !== 'IDLE') return false;            // go() 是同步的，第一個請求就鎖住後面的
+  if (source === 'voice' && !cfg.voice) return false;
+  if ((source === 'touch' || source === 'mouse') && !touchAllowed()) return false;
+  round = { source, test: !!opts.test && window.SHENKA_ADMIN, preset: window.SHENKA_ADMIN ? opts.preset : undefined };
+  return game.go('TRANSITION');
+}
+
+// 工作人員：啟用／重新初始化麥克風
+async function initMic() {
+  try {
+    await mic.ensure();
+    await mic.calibrate(CONFIG.CALIBRATE_MS);
+    voice.restart();
+    syncVoice();
+    if (game.state === 'DEVICE_ERROR') game.go('RESETTING');
+    else if (game.state === 'IDLE') showIdleUi();
+  } catch (e) {
+    lastError = micErrorText(e);
+    if (game.state === 'IDLE') els.hint.textContent = lastError;
+  }
 }
 
 // ================== 畫面等比縮放 ==================
-// 整個遊戲是一張跟場景圖同比例（1536×2720 → 390×691）的直式畫面，等比縮放到任何螢幕，蠟燭位置才不會跑掉
+// 整個遊戲是一張跟場景圖同比例（1536×2720 → 390×691）的直式畫面
 const frame = $('frame');
 function fitFrame() {
-  // 高度一定完整放進螢幕；手機比較長時，左右最多裁掉約 7%，讓蛋糕大一點
-  const s = Math.min(innerHeight / 691, innerWidth * 1.15 / 390);
+  // 後台模式讓出右側面板的寬度
+  const panel = document.getElementById('adminPanel');
+  const side = panel && !panel.classList.contains('closed') ? Math.min(panel.offsetWidth, innerWidth * 0.6) : 0;
+  // 高度一定完整放進螢幕；手機比較長時，左右最多裁掉約 7%
+  const s = Math.min(innerHeight / 691, (innerWidth - side) * 1.15 / 390);
+  frame.style.left = side ? `calc(50% - ${side / 2}px)` : '';
   frame.style.transform = `translate(-50%, -50%) scale(${s})`;
 }
 addEventListener('resize', fitFrame);
@@ -607,6 +604,39 @@ if (new URLSearchParams(location.search).has('edit')) {
 }
 
 // ================== 初始化 ==================
+function boot() {
+  if (game.state !== 'BOOT') return;
+  els.start.addEventListener('click', e => requestGameStart(e.detail === 0 ? 'keyboard' : e.pointerType === 'touch' ? 'touch' : 'mouse'));
+  els.setup.addEventListener('click', initMic);
+  els.retry.addEventListener('click', () => { errorAttempts = 0; recover(); });
+  addEventListener('keydown', e => {
+    if (e.code !== 'Space' || e.target.closest?.('input, textarea, select, [contenteditable], #adminPanel')) return;
+    e.preventDefault();
+    if (!e.repeat) requestGameStart('keyboard');
+  });
+  // 重開機後瀏覽器可能暫停音訊，任何一次點擊都順便喚醒
+  addEventListener('pointerdown', () => { if (game.state === 'IDLE' && mic.info.permission === 'granted') mic.ensure().then(() => { syncVoice(); showIdleUi(); }, () => {}); });
+  addEventListener('error', e => { lastError = e.message || lastError; });
+  addEventListener('unhandledrejection', e => { lastError = String(e.reason); });
+  if (DEBUG) setInterval(() => {
+    if (game.state !== 'PLAYING') lastReading = analyseNow();
+    els.debug.textContent =
+      `RMS ${lastReading.rms.toFixed(3)}  門檻 ${threshold.toFixed(3)}  倍數 ${(lastReading.rms / threshold).toFixed(2)}\n` +
+      `平坦度 ${lastReading.flatness.toFixed(3)}（需 ≥ ${cfg.flatness}）  強度 ${lastReading.level}\n` +
+      `流程 ${game.state}  偵測 ${det.state}  本口最高 ${det.ev ? det.ev.peak : '-'}  待熄 ${owed}\n` +
+      `語音 ${voice.status}${lastError ? '\n錯誤 ' + lastError : ''}`;
+  }, 200);
+  if (window.SHENKA_ADMIN) {
+    const s = document.createElement('script');
+    s.src = 'admin.js';
+    document.body.appendChild(s);
+  }
+  game.go('INITIALIZING');
+}
+
+det = newDetector(); owed = 0; lastOutAt = 0; smooth = 0; deadline = 0;
 buildCandles();
 updateScore();
-if (!QS.has('edit')) idleAnim.play();
+// design.js / apply.js 排在後面，等它們套完版面再啟動
+if (!EDIT_MODE && !PREVIEW && !RESULT_PREVIEW) addEventListener('DOMContentLoaded', boot);
+if (RESULT_PREVIEW) document.body.append(Object.assign(document.createElement('script'), { src: 'result-preview.js' }));
